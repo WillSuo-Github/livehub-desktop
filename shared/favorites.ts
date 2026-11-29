@@ -21,7 +21,7 @@ export function parseFavoriteCollection(value: string | null, legacyValue: strin
     && Array.isArray(room.tags) && room.tags.every((tag) => typeof tag === "string")
     && typeof room.viewers === "number" && ["live", "offline", "unknown"].includes(room.status))) throw new Error("Invalid favorite rooms");
   // A previous launch cannot establish that a broadcast is still live.
-  return { version: 2, ids, rooms: parsed.rooms.map((room) => ({ ...room, playback: undefined, status: "unknown", updatedAt: "等待更新", checkedAt: 0 })) };
+  return { version: 2, ids, rooms: parsed.rooms.map((room) => ({ ...room, playback: undefined, status: "unknown", updatedAt: "等待更新", checkedAt: 0, directStatusCheck: false })) };
 }
 
 export function updateFavoriteCollection(collection: FavoriteCollection, rooms: LiveRoom[]): FavoriteCollection {
@@ -71,14 +71,26 @@ export function isFavoriteRoom(room: LiveRoom, ids: string[]): boolean {
   return ids.includes(favoriteKey(room)) || ids.includes(room.id);
 }
 
+// Directory timestamps record when a list was fetched. A fresh room lookup can
+// contradict that list even when the directory request finishes later.
+export function preferredRoom(current: LiveRoom, candidate: LiveRoom): LiveRoom {
+  const now = Date.now();
+  const direct = (room: LiveRoom) => Boolean(room.directStatusCheck && now - (room.checkedAt ?? 0) < favoriteStatusMaxAgeMs);
+  const currentDirect = direct(current);
+  const candidateDirect = direct(candidate);
+  if (currentDirect !== candidateDirect) return candidateDirect ? candidate : current;
+  const ageDifference = (candidate.checkedAt ?? 0) - (current.checkedAt ?? 0);
+  if (ageDifference !== 0) return ageDifference > 0 ? candidate : current;
+  return candidateDirect || (candidate.status === "live" && current.status !== "live") ? candidate : current;
+}
+
 export function getFavoriteRooms(rooms: LiveRoom[], ids: string[], saved: LiveRoom[] = []): LiveRoom[] {
   const unique = new Map<string, LiveRoom>();
   for (const room of [...saved, ...rooms]) {
     if (!isFavoriteRoom(room, ids)) continue;
     const key = favoriteKey(room);
     const current = unique.get(key);
-    if (!current || (room.checkedAt ?? 0) > (current.checkedAt ?? 0)
-      || ((room.checkedAt ?? 0) === (current.checkedAt ?? 0) && current.status !== "live" && room.status === "live")) unique.set(key, room);
+    unique.set(key, current ? preferredRoom(current, room) : room);
   }
   for (const id of ids) {
     if ([...unique.values()].some((room) => isFavoriteRoom(room, [id]))) continue;

@@ -27,7 +27,7 @@ const service = new RoomSearchService(undefined, {
  }
 });
 const info = Object.fromEntries(['douyin','douyu','huya','bilibili'].map(p=>[p,{state:'connected',message:'QA ready',roomCount:0,phase:'ready'}]));
-ipcMain.handle('rooms:list',()=>{directoryCalls++; if(mode === 'directory-failure') throw new Error('QA directory failure');return [];});
+ipcMain.handle('rooms:list',()=>{directoryCalls++; if(mode === 'directory-failure') throw new Error('QA directory failure');return [{...room, checkedAt:Date.now()}];});
 ipcMain.handle('app:info',()=>({version,demoMode:false,platforms:['douyin','douyu','huya','bilibili'],...info}));
 ipcMain.handle('favorites:migrate',(_e,ids)=>({ids,migratedCount:0,unresolvedCount:0,mergedCount:0}));
 ipcMain.handle('favorites:refresh',(_e,ids)=>{favoriteCalls++;return service.refreshFavorites(ids);});
@@ -56,9 +56,15 @@ app.whenReady().then(async()=>{
   await evaluate("document.querySelectorAll('.nav-item')[1].click()");
   await until("document.querySelector('.room-card') && document.querySelector('.nav-item.active .nav-count')?.textContent === '1' && !document.querySelector('.refresh-button').disabled");
   const initial={directoryCalls,favoriteCalls};
+  await evaluate("document.querySelectorAll('.nav-item')[0].click()");
+  await until("document.querySelector('.room-card')?.textContent.includes('QA Anchor')");
   status=4;
   await refreshAndWait();
   assert.equal((await collection()).rooms[0].status,'offline');
+  await until("document.querySelectorAll('.room-card').length === 0");
+  win.webContents.send('rooms:update',{platform:'douyin',rooms:[{...room,checkedAt:Date.now()},{...room,id:'douyin-777',webUrl:'https://live.douyin.com/777',anchor:'Other Anchor'}],status:info.douyin,mode:'featured',trigger:'manual'});
+  await until("document.querySelector('.room-card')?.textContent.includes('Other Anchor') && document.querySelector('.nav-item.active .nav-count')?.textContent === '1'");
+  await evaluate("document.querySelectorAll('.nav-item')[1].click()");
   assert.equal(await evaluate("document.querySelector('.nav-item.active .nav-count') === null"),true);
   assert.equal(directoryCalls,initial.directoryCalls+1);
   await until("document.querySelector('.room-card').textContent.includes('未开播')");
@@ -67,6 +73,9 @@ app.whenReady().then(async()=>{
   assert.equal((await collection()).rooms[0].id,'douyin-789');
   assert.equal((await collection()).rooms[0].status,'live');
   await until("document.querySelector('.nav-item.active .nav-count')?.textContent === '1'");
+  await evaluate("document.querySelectorAll('.nav-item')[0].click()");
+  await until("document.querySelector('.room-card')?.textContent.includes('QA Anchor')");
+  await evaluate("document.querySelectorAll('.nav-item')[1].click()");
   mode='failure';await refreshAndWait();
   assert.equal((await collection()).rooms[0].status,'unknown');
   assert.equal((await collection()).ids.length,1);
@@ -81,7 +90,7 @@ app.whenReady().then(async()=>{
   assert.equal(await evaluate("document.querySelector('.refresh-button').disabled"),true);
   mode='normal';releaseRequest();
   await until("!document.querySelector('.refresh-button').disabled");
-  console.log(JSON.stringify({passed:true,initial,directoryCalls,favoriteCalls,checks:['refresh requests favorites and directory','live badge decreases on offline lookup','restart changes session and restores badge','failed lookup shows unknown and preserves favorite','directory failure does not block favorite update','button stays busy until favorite response']},null,2));
+  console.log(JSON.stringify({passed:true,initial,directoryCalls,favoriteCalls,checks:['offline favorite disappears from lobby even after a late directory update','restarted favorite returns to lobby','refresh requests favorites and directory','live badge decreases on offline lookup','restart changes session and restores badge','failed lookup shows unknown and preserves favorite','directory failure does not block favorite update','button stays busy until favorite response']},null,2));
  }catch(e){
   process.exitCode=1;
   console.error(e.stack);

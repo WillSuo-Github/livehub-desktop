@@ -33,7 +33,7 @@ export function createFavoriteRefresher(options: {
           category: room.category === "直播" ? saved.category : room.category,
           tags: room.tags.length ? room.tags : saved.tags } : room;
       });
-      options.save(updateFavoriteCollection(current, [...rooms, ...unavailable]));
+      options.save(updateFavoriteCollection(current, [...rooms, ...unavailable].map((room) => ({ ...room, directStatusCheck: true }))));
     }
     return failures;
   };

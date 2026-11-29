@@ -60,6 +60,7 @@ export interface LiveRoom {
   status: RoomStatus;
   updatedAt: string;
   checkedAt?: number;
+  directStatusCheck?: boolean;
   demo?: boolean;
   viewerLabel?: string;
   webUrl?: string;

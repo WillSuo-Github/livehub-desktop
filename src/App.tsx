@@ -11,7 +11,7 @@ import type {
 } from "../shared/types";
 import { danmakuKindLabels, danmakuKinds, defaultDanmakuKindFilter } from "../shared/danmaku";
 import { vupiloPlayerId } from "../shared/vupilo";
-import { expireFavoriteStatuses, favoriteKey, favoriteCollectionKey, favoritesBackupKey, favoritesStorageKey, getFavoriteRooms, isFavoriteRoom, parseFavoriteCollection, toggleFavoriteCollection, updateFavoriteCollection, type FavoriteCollection } from "../shared/favorites";
+import { expireFavoriteStatuses, preferredRoom, favoriteKey, favoriteCollectionKey, favoritesBackupKey, favoritesStorageKey, getFavoriteRooms, isFavoriteRoom, parseFavoriteCollection, toggleFavoriteCollection, updateFavoriteCollection, type FavoriteCollection } from "../shared/favorites";
 import { createFavoriteRefresher } from "../shared/favorite-refresh";
 import { matchesRoomQuery, mergeSearchRooms } from "../shared/room-search";
 import { useRoomSearch } from "./use-room-search";
@@ -161,7 +161,7 @@ const mergePlatformRooms = (currentRooms: LiveRoom[], update: PlatformRoomsUpdat
 
 function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [rooms, setRooms] = useState<LiveRoom[]>([]);
+  const [directoryRooms, setRooms] = useState<LiveRoom[]>([]);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [activeView, setActiveView] = useState<ViewId>(() =>
     new URLSearchParams(window.location.search).get("view") === "settings" ? "settings" : "rooms",
@@ -182,6 +182,15 @@ function App() {
   const [favoriteCollection, setFavoriteCollection] = useState(favoriteLoad.collection);
   const favoriteCollectionRef = useRef(favoriteCollection);
   const favorites = favoriteCollection.ids;
+  const reconcileRoom = useMemo(() => {
+    const saved = new Map(favoriteCollection.rooms.map((room) => [favoriteKey(room), room]));
+    return (room: LiveRoom): LiveRoom => {
+      const favorite = saved.get(favoriteKey(room));
+      if (!favorite || (room.status === favorite.status && room.id === favorite.id)) return room;
+      return preferredRoom(room, favorite);
+    };
+  }, [favoriteCollection.rooms]);
+  const rooms = useMemo(() => mergeSearchRooms([], directoryRooms.map(reconcileRoom).filter((room) => room.status === "live"), ""), [directoryRooms, reconcileRoom]);
   const [favoritesReady, setFavoritesReady] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState<LiveRoom | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -400,9 +409,9 @@ function App() {
   useEffect(() => {
     if (!favoritesReady) return;
     try {
-      saveFavoriteCollection(updateFavoriteCollection(favoriteCollectionRef.current, [...rooms, ...search.pages.flatMap((page) => page.rooms)]));
+      saveFavoriteCollection(updateFavoriteCollection(favoriteCollectionRef.current, [...directoryRooms, ...search.pages.flatMap((page) => page.rooms)]));
     } catch { setToast("收藏资料更新未能保存，请检查磁盘空间。"); }
-  }, [rooms, search.pages, favoritesReady]);
+  }, [directoryRooms, search.pages, favoritesReady]);
 
   const favoriteIdsKey = favorites.join("\n");
   useEffect(() => {
@@ -425,10 +434,10 @@ function App() {
   useEffect(() => {
     setSelectedRoom((current) => {
       if (!current) return null;
-      return [...rooms, ...favoriteCollection.rooms, ...search.rooms].filter((room) => favoriteKey(room) === favoriteKey(current))
-        .reduce((latest, room) => (room.checkedAt ?? 0) >= (latest.checkedAt ?? 0) ? room : latest, current);
+      return reconcileRoom([...rooms, ...favoriteCollection.rooms, ...search.rooms].filter((room) => favoriteKey(room) === favoriteKey(current))
+        .reduce((latest, room) => (room.checkedAt ?? 0) >= (latest.checkedAt ?? 0) ? room : latest, current));
     });
-  }, [rooms, favoriteCollection.rooms, search.pages]);
+  }, [rooms, favoriteCollection.rooms, search.pages, reconcileRoom, directoryRooms]);
 
   useEffect(() => {
     setVisibleRoomCount(roomPageSize);
@@ -472,13 +481,13 @@ function App() {
     const normalizedQuery = query.trim().toLowerCase();
 
     const candidates = activeView === "favorites" ? favoriteRooms.filter((room) => matchesRoomQuery(room, normalizedQuery))
-      : mergeSearchRooms(rooms, search.rooms, normalizedQuery);
+      : normalizedQuery ? mergeSearchRooms(directoryRooms.map(reconcileRoom), search.rooms.map(reconcileRoom), normalizedQuery) : rooms;
     return candidates.filter((room) => {
       const matchesPlatform = selectedPlatform === "all" || selectedPlatform === room.platform;
       const matchesCategory = !selectedCategory || room.category === selectedCategory;
       return matchesPlatform && matchesCategory;
     });
-  }, [activeView, favoriteRooms, query, rooms, selectedCategory, selectedPlatform, search.pages]);
+  }, [activeView, favoriteRooms, query, rooms, directoryRooms, reconcileRoom, selectedCategory, selectedPlatform, search.pages]);
 
   const categoryOptions = useMemo<CategoryOption[]>(() => {
     const optionMap = new Map<string, CategoryOption>();
